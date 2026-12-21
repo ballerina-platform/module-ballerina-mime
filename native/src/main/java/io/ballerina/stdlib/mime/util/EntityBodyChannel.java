@@ -23,23 +23,24 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.ByteChannel;
 import java.nio.channels.ClosedChannelException;
+import java.nio.channels.spi.AbstractInterruptibleChannel;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Represent entity body as a byte channel.
  * <p>
- * Reads straight from the input stream instead of through {@code Channels.newChannel}, whose channel holds a
- * monitor while it reads. When the stream blocks, as a network body does while it waits for the next content, a
- * virtual thread parked in that monitor keeps its carrier on JDK 21, so concurrent reads stall each other.
+ * Reads the input stream the way the JDK's {@code Channels.newChannel} does, but serializes reads with a lock instead
+ * of a monitor. The JDK's channel holds a monitor while it reads, and when the stream blocks, as a network body does
+ * while it waits for the next content, a virtual thread parked in that monitor keeps its carrier on JDK 21, so
+ * concurrent reads stall each other.
  *
  * @since 0.963.0
  */
-public class EntityBodyChannel implements ByteChannel {
+public class EntityBodyChannel extends AbstractInterruptibleChannel implements ByteChannel {
     private static final int TRANSFER_SIZE = 8192;
 
     private final InputStream inputStream;
     private final ReentrantLock readLock = new ReentrantLock();
-    private volatile boolean open = true;
     private byte[] buffer = new byte[0];
 
     public EntityBodyChannel(InputStream inputStream) {
@@ -49,9 +50,12 @@ public class EntityBodyChannel implements ByteChannel {
     // Same contract as the JDK's channel over an input stream: blocks at most once, then takes only what is available
     @Override
     public int read(ByteBuffer dst) throws IOException {
+        if (dst.isReadOnly()) {
+            throw new IllegalArgumentException("Read-only buffer");
+        }
         readLock.lock();
         try {
-            if (!open) {
+            if (!isOpen()) {
                 throw new ClosedChannelException();
             }
             int length = dst.remaining();
@@ -65,7 +69,12 @@ public class EntityBodyChannel implements ByteChannel {
                 if (totalRead > 0 && inputStream.available() <= 0) {
                     break;
                 }
-                bytesRead = inputStream.read(buffer, 0, bytesToRead);
+                try {
+                    begin();
+                    bytesRead = inputStream.read(buffer, 0, bytesToRead);
+                } finally {
+                    end(bytesRead > 0);
+                }
                 if (bytesRead < 0) {
                     break;
                 }
@@ -84,13 +93,7 @@ public class EntityBodyChannel implements ByteChannel {
     }
 
     @Override
-    public boolean isOpen() {
-        return open;
-    }
-
-    @Override
-    public void close() throws IOException {
-        open = false;
+    protected void implCloseChannel() throws IOException {
         inputStream.close();
     }
 }
