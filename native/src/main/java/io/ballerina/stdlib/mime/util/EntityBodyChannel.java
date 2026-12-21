@@ -22,26 +22,60 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.ByteChannel;
-import java.nio.channels.Channels;
-import java.nio.channels.ReadableByteChannel;
+import java.nio.channels.ClosedChannelException;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Represent entity body as a byte channel.
+ * <p>
+ * Reads straight from the input stream instead of through {@code Channels.newChannel}, whose channel holds a
+ * monitor while it reads. When the stream blocks, as a network body does while it waits for the next content, a
+ * virtual thread parked in that monitor keeps its carrier on JDK 21, so concurrent reads stall each other.
  *
  * @since 0.963.0
  */
 public class EntityBodyChannel implements ByteChannel {
-    private InputStream inputStream;
-    private ReadableByteChannel byteChannel;
+    private static final int TRANSFER_SIZE = 8192;
+
+    private final InputStream inputStream;
+    private final ReentrantLock readLock = new ReentrantLock();
+    private volatile boolean open = true;
+    private byte[] buffer = new byte[0];
 
     public EntityBodyChannel(InputStream inputStream) {
         this.inputStream = inputStream;
-        this.byteChannel = Channels.newChannel(inputStream);
     }
 
+    // Same contract as the JDK's channel over an input stream: blocks at most once, then takes only what is available
     @Override
     public int read(ByteBuffer dst) throws IOException {
-        return byteChannel.read(dst);
+        readLock.lock();
+        try {
+            if (!open) {
+                throw new ClosedChannelException();
+            }
+            int length = dst.remaining();
+            int totalRead = 0;
+            int bytesRead = 0;
+            while (totalRead < length) {
+                int bytesToRead = Math.min(length - totalRead, TRANSFER_SIZE);
+                if (buffer.length < bytesToRead) {
+                    buffer = new byte[bytesToRead];
+                }
+                if (totalRead > 0 && inputStream.available() <= 0) {
+                    break;
+                }
+                bytesRead = inputStream.read(buffer, 0, bytesToRead);
+                if (bytesRead < 0) {
+                    break;
+                }
+                totalRead += bytesRead;
+                dst.put(buffer, 0, bytesRead);
+            }
+            return bytesRead < 0 && totalRead == 0 ? -1 : totalRead;
+        } finally {
+            readLock.unlock();
+        }
     }
 
     @Override
@@ -51,12 +85,12 @@ public class EntityBodyChannel implements ByteChannel {
 
     @Override
     public boolean isOpen() {
-        return byteChannel.isOpen();
+        return open;
     }
 
     @Override
     public void close() throws IOException {
-        byteChannel.close();
+        open = false;
         inputStream.close();
     }
 }

@@ -26,6 +26,7 @@
             <class name="io.ballerina.stdlib.mime.util.EntityHeaderHandlerTest"/>
             <class name="io.ballerina.stdlib.mime.util.HeaderUtilTest"/>
             <class name="io.ballerina.stdlib.mime.util.EntityWrapperTest"/>
+            <class name="io.ballerina.stdlib.mime.util.EntityBodyChannelTest"/>
             <class name="io.ballerina.stdlib.mime.util.MultipartDataSourceTest"/>
         </classes>
     </test>
