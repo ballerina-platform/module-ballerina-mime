@@ -136,6 +136,8 @@ public class EntityBodyChannelTest {
         assertFalse(channel.isOpen());
         assertTrue(streamClosed.get());
         expectThrows(ClosedChannelException.class, () -> channel.read(ByteBuffer.allocate(1)));
+        // Closure is reported before a read-only buffer is, as the JDK channel does
+        expectThrows(ClosedChannelException.class, () -> channel.read(ByteBuffer.allocate(1).asReadOnlyBuffer()));
     }
 
     @Test(description = "A read-only buffer is rejected before anything is read, as the JDK channel does")

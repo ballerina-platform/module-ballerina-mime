@@ -50,13 +50,13 @@ public class EntityBodyChannel extends AbstractInterruptibleChannel implements B
     // Same contract as the JDK's channel over an input stream: blocks at most once, then takes only what is available
     @Override
     public int read(ByteBuffer dst) throws IOException {
-        if (dst.isReadOnly()) {
-            throw new IllegalArgumentException("Read-only buffer");
-        }
         readLock.lock();
         try {
             if (!isOpen()) {
                 throw new ClosedChannelException();
+            }
+            if (dst.isReadOnly()) {
+                throw new IllegalArgumentException("Read-only buffer");
             }
             int length = dst.remaining();
             int totalRead = 0;
